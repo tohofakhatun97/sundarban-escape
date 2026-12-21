@@ -617,14 +617,14 @@ function todayStr() { var d = new Date(); return d.getFullYear() + '-' + ('0' + 
     var box = $('persons'); box.innerHTML = ''; photos = {};
     for (var i = 1; i <= member.persons; i++) {
       var c = document.createElement('div'); c.className = 'pcard';
-      var first = i === 1;
+      var first = i === 1, opt = !first && member.persons >= 3;
       c.innerHTML = '<h4>Traveller ' + i + (first ? ' (you)' : '') + '</h4>' +
-        '<div class="field"><label>Name *</label><input id="pn' + i + '" ' + (first ? 'readonly value="' + esc(member.name) + '"' : 'placeholder="Full name as on Aadhaar card"') + ' autocomplete="off"></div>' +
-        '<div class="field"><label>Aadhaar card photo *</label><div class="up"><input type="file" accept="image/*" id="pf' + i + '"><img class="prev" id="pv' + i + '" alt=""></div><div class="ok" id="ps' + i + '"></div></div>';
+        '<div class="field"><label>Name ' + (opt ? '<small>(optional - leave empty if this person is not coming)</small>' : '*') + '</label><input id="pn' + i + '" ' + (first ? 'readonly value="' + esc(member.name) + '"' : 'placeholder="Full name as on Aadhaar card"') + ' autocomplete="off"></div>' +
+        '<div class="field"><label>Aadhaar card photo ' + (opt ? '<small>(optional)</small>' : '*') + '</label><div class="up"><input type="file" accept="image/*" id="pf' + i + '"><img class="prev" id="pv' + i + '" alt=""></div><div class="ok" id="ps' + i + '"></div></div>';
       box.appendChild(c);
       (function (n) { bindUpload('pf' + n, 'pv' + n, 'ps' + n, function (d) { if (d) photos[n] = d; else delete photos[n]; }); })(i);
     }
-    $('p-hint').textContent = '(' + member.persons + ' in your group)';
+    $('p-hint').textContent = '(' + member.persons + ' in your group' + (member.persons >= 3 ? ' - you may register fewer' : '') + ')';
   }
 
   function left(id) { var t = trips[id]; return t ? (t.capacity || 0) - (t.count || 0) : 0; }
@@ -632,7 +632,7 @@ function todayStr() { var d = new Date(); return d.getFullYear() + '-' + ('0' + 
     var snap = await db.collection('trips').get(); trips = {};
     snap.docs.forEach(function (x) { trips[x.id] = x.data(); });
   }
-  function seatsNeeded() { return booked ? (booked.n || 1) : (member ? member.persons : 1); }
+  function seatsNeeded() { return booked ? (booked.n || 1) : (member ? (member.persons >= 3 ? 1 : member.persons) : 1); }
   function renderDates() {
     var box = $('dates'); box.innerHTML = '';
     var need = seatsNeeded();
@@ -687,13 +687,15 @@ function todayStr() { var d = new Date(); return d.getFullYear() + '-' + ('0' + 
     if (busy || !member) return;
     showMsg('r-msg', '', '');
     var changing = !!booked;
-    var people = [], kid = null;
+    var people = [], srcIdx = [], kid = null;
     if (!changing) {
       for (var i = 1; i <= member.persons; i++) {
         var nm = i === 1 ? member.name : String($('pn' + i).value || '').trim().replace(/\s+/g, ' ');
-        if (nm.length < 2 || nm.length > 80) { showMsg('r-msg', 'err', 'Please enter the name of traveller ' + i + '.'); return; }
-        if (!photos[i]) { showMsg('r-msg', 'err', 'Please upload the Aadhaar card photo of traveller ' + i + '.'); return; }
-        people.push({ name: nm });
+        var optional = i > 1 && member.persons >= 3;
+        if (optional && !nm && !photos[i]) continue;   // this person is not coming
+        if (nm.length < 2 || nm.length > 80) { showMsg('r-msg', 'err', 'Please enter the name of traveller ' + i + (optional ? ', or leave both name and photo empty if this person is not coming.' : '.')); return; }
+        if (!photos[i]) { showMsg('r-msg', 'err', 'Please upload the Aadhaar card photo of traveller ' + i + (optional ? ', or clear the name if this person is not coming.' : '.')); return; }
+        people.push({ name: nm }); srcIdx.push(i);
       }
     }
     var mobile = normMobile($('r-mobile').value);
@@ -717,6 +719,9 @@ function todayStr() { var d = new Date(); return d.getFullYear() + '-' + ('0' + 
       if (st.fee > 0) kid.paid = pd;
     }
     var d = DATES[pick], n = changing ? (booked.n || 1) : people.length;
+    if (!changing && people.length < member.persons) {
+      if (!window.confirm('You have achieved ' + member.persons + ' PERSON level, but only ' + people.length + ' traveller' + (people.length === 1 ? ' is' : 's are') + ' filled in.\n\nDo you want to register with ' + people.length + ' traveller' + (people.length === 1 ? '' : 's') + '? Only ' + people.length + ' seat' + (people.length === 1 ? '' : 's') + ' will be booked.')) return;
+    }
     busy = true; var btn = $('r-submit'); btn.disabled = true; var old = btn.textContent; btn.textContent = changing ? 'Saving...' : 'Uploading photos, please wait...';
     try {
       await loadTrips();
@@ -729,7 +734,7 @@ function todayStr() { var d = new Date(); return d.getFullYear() + '-' + ('0' + 
         batch.set(bRef, doc);
         batch.set(sRef, { dateId: pick, dateLabel: d.label, n: n });
         for (var k = 1; k <= people.length; k++) {
-          batch.set(db.collection('photos').doc(member.id + '_' + k), { hlid: member.id, idx: k, kind: 'adult', name: people[k - 1].name, data: photos[k], createdAt: ts });
+          batch.set(db.collection('photos').doc(member.id + '_' + k), { hlid: member.id, idx: k, kind: 'adult', name: people[k - 1].name, data: photos[srcIdx[k - 1]], createdAt: ts });
         }
         if (kid) {
           batch.set(db.collection('photos').doc(member.id + '_c1'), { hlid: member.id, idx: 1, kind: 'child', name: kid.name, data: child.photo, createdAt: ts });
